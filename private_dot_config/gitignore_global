@@ -1,0 +1,16 @@
+build/
+*.swo
+*.swp
+.nfs*
+.tup
+.vimrc
+/out
+_build
+build
+cscope.out
+/tags
+
+.cursor/
+.gocache/
+.gotmp/
+.beads/

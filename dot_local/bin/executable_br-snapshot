@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Snapshot every br (beads_rust) database to ~/.local/state/tracker/snapshots.
+#
+#   br-snapshot           take a snapshot of every discovered .beads db
+#   br-snapshot -v        verify existing snapshots against live DBs, take none
+#   br-snapshot -l        list snapshots grouped by repo
+#
+# Why VACUUM INTO rather than cp: it is safe against a live database with
+# in-flight WAL content, and it defragments as it copies. cp of an open SQLite
+# file can capture a torn page set.
+#
+# Retention: keeps the newest $KEEP snapshots per repo (default 10), deleting
+# older ones. Snapshot rotation without retention either grows without bound
+# or silently keeps one copy; both are documented failure modes.
+set -euo pipefail
+
+DEST="${TRACKER_SNAPSHOT_DIR:-$HOME/.local/state/tracker/snapshots}"
+KEEP="${TRACKER_SNAPSHOT_KEEP:-10}"
+SEARCH_ROOTS=("$HOME/src/git")
+
+mkdir -p "$DEST"
+
+# Discover live databases: <repo>/.beads/*.db
+discover() {
+  local root repo db
+  for root in "${SEARCH_ROOTS[@]}"; do
+    [[ -d $root ]] || continue
+    for d in "$root"/*/.beads; do
+      [[ -d $d ]] || continue
+      db=$(ls "$d"/*.db 2>/dev/null | head -1) || continue
+      [[ -n $db ]] || continue
+      repo=$(basename "$(dirname "$d")")
+      printf '%s\t%s\n' "$repo" "$db"
+    done
+  done
+}
+
+list_snapshots() {
+  local repo
+  for repo in $(find "$DEST" -name '*.db' -exec basename {} \; 2>/dev/null |
+                sed -E 's/-[0-9]{8}T[0-9]{6}\.db$//' | sort -u); do
+    printf '%s\n' "$repo"
+    # shellcheck disable=SC2012
+    ls -1t "$DEST/$repo"-*.db 2>/dev/null | sed 's|.*/|    |'
+  done
+}
+
+verify() {
+  local ok=0
+  while IFS=$'\t' read -r repo db; do
+    # shellcheck disable=SC2012
+    local snap; snap=$(ls -1t "$DEST/$repo"-*.db 2>/dev/null | head -1) || true
+    if [[ -z ${snap:-} ]]; then
+      printf '  %-30s NO SNAPSHOT\n' "$repo"; ok=1; continue
+    fi
+    local ic ns nl
+    ic=$(sqlite3 "$snap" 'pragma integrity_check;' 2>&1 | head -1)
+    ns=$(sqlite3 "$snap" 'select count(*) from issues;' 2>/dev/null || echo x)
+    nl=$(sqlite3 "$db"   'select count(*) from issues;' 2>/dev/null || echo y)
+    if [[ $ic == ok && $ns == "$nl" ]]; then
+      printf '  %-30s OK (%s issues, %s)\n' "$repo" "$ns" "$(basename "$snap")"
+    else
+      printf '  %-30s FAIL integrity=%s snap=%s live=%s\n' "$repo" "$ic" "$ns" "$nl"; ok=1
+    fi
+  done < <(discover)
+  return $ok
+}
+
+case "${1:-}" in
+  -l) list_snapshots; exit 0 ;;
+  -v) echo "verifying newest snapshot per repo against live DBs:"; verify; exit $? ;;
+  -h) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed -E 's/^#( |$)//'; exit 0 ;;
+esac
+
+stamp=$(date +%Y%m%dT%H%M%S)
+total=0
+while IFS=$'\t' read -r repo db; do
+  out="$DEST/${repo}-${stamp}.db"
+  if sqlite3 "$db" "VACUUM INTO '$out';" 2>/dev/null; then
+    n=$(sqlite3 "$out" 'select count(*) from issues;' 2>/dev/null || echo '?')
+    printf '  %-30s %5s issues  %6s\n' "$repo" "$n" "$(du -h "$out" | cut -f1)"
+    [[ $n =~ ^[0-9]+$ ]] && total=$((total + n))
+  else
+    printf '  %-30s SNAPSHOT FAILED\n' "$repo" >&2
+  fi
+  # Retention: drop all but the newest $KEEP for this repo.
+  # shellcheck disable=SC2012
+  ls -1t "$DEST/$repo"-*.db 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r old; do
+    rm -f -- "$old"
+  done
+done < <(discover)
+
+printf '%d issues snapshotted to %s (keeping %d per repo)\n' "$total" "$DEST" "$KEEP"

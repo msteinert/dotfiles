@@ -1,0 +1,112 @@
+# If not running interactively, don't do anything
+[[ $- != *i* ]] && return
+
+# Set locale
+export LANG=en_US.UTF-8
+
+# Configure history
+HISTFILE=$HOME/.histfile
+HISTSIZE=10000
+SAVEHIST=20000
+
+setopt extendedglob
+setopt hist_reduce_blanks
+setopt hist_verify
+setopt histignorealldups
+setopt no_case_glob
+setopt sharehistory
+
+unsetopt beep nomatch
+
+# Function path
+fpath=(
+    $HOME/.zsh.d/site-functions
+    $fpath
+)
+autoload -Uz compinit
+compinit -u
+
+# Path
+BREW_PREFIX=/opt/homebrew
+
+export TERMINFO_DIRS="$BREW_PREFIX/opt/ncurses/share/terminfo:$TERMINFO_DIRS"
+
+path=(
+    $HOME/.local/bin
+    $HOME/go/bin
+    $HOME/.cargo/bin
+    $BREW_PREFIX/opt/rustup/bin
+    $BREW_PREFIX/opt/coreutils/libexec/gnubin
+    $BREW_PREFIX/opt/curl/bin
+    $path
+)
+typeset -U path
+
+# Configure GNU ls colors
+eval $(dircolors -b $HOME/.config/dir_colors)
+
+# Completion
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' 'r:|[._-]=* r:|=*' 'l:|=* r:|=*'
+zstyle ':completion:*' list-colors ${(s.:.)LS_COLORS}
+zstyle ':completion:*' group-name ''
+
+# Enable color
+autoload -U colors && colors
+
+# Configure the prompt
+eval "$(starship init zsh)"
+
+# Source definitions
+if [[ -d $HOME/.zsh.d ]]; then
+    for i in $HOME/.zsh.d/zsh-*; do
+        test -r $i && . $i
+    done
+    unset i
+fi
+
+# Editor settings
+export EDITOR="nvim"
+
+# fzf
+export FZF_DEFAULT_COMMAND="fd --type file"
+export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
+# Nord: polar night bg, snow storm fg, frost accent (https://www.nordtheme.com)
+export FZF_DEFAULT_OPTS="\
+  --color=bg:#2e3440,bg+:#3b4252,fg:#d8dee9,fg+:#eceff4 \
+  --color=hl:#88c0d0,hl+:#81a1c1,info:#81a1c1,marker:#a3be8c \
+  --color=prompt:#88c0d0,spinner:#88c0d0,pointer:#88c0d0 \
+  --color=header:#4c566a,border:#4c566a,gutter:#2e3440"
+eval "$(fzf --zsh)"
+
+# jq (null:false:true:numbers:strings:arrays:objects)
+# Approximate Nord with ANSI: muted / aurora red-green / frost / snow
+export JQ_COLORS="0;90:0;31:0;32:0;36:0;32:1;37:1;37"
+
+# rg
+export RIPGREP_CONFIG_PATH=$HOME/.config/ripgreprc
+
+# Zoxide
+eval "$(zoxide init zsh)"
+
+# zsh plugins
+source $(brew --prefix)/opt/zsh-autosuggestions/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+source $(brew --prefix)/opt/zsh-syntax-highlighting/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+
+ZVM_SYSTEM_CLIPBOARD_ENABLED=true
+source $(brew --prefix)/opt/zsh-vi-mode/share/zsh-vi-mode/zsh-vi-mode.plugin.zsh
+
+zvm_after_init() {
+  eval "$(atuin init zsh)"
+
+  # Restore k/j history nav after zvm reinitializes bindings
+  bindkey -M vicmd 'k' up-line-or-history
+  bindkey -M vicmd 'j' down-line-or-history
+
+  [[ -f ~/.local/share/cue/cue.zsh ]] && source ~/.local/share/cue/cue.zsh
+  bindkey '^y' _yazi_pick
+}
+
+eval "$(direnv hook zsh)"
+eval "$(mise activate zsh)"
+eval "$(wt config shell init zsh)"

@@ -1,0 +1,24 @@
+[theme]
+name = "nord"
+
+[colors]
+# Alert states
+AlertInfo  = "#a3be8c"
+AlertWarn  = "#ebcb8b"
+AlertError = "#bf616a"
+
+# Text hierarchy
+Base       = "#d8dee9"
+Annotation = "#4c566a"
+Guidance   = "#88c0d0"
+Important  = "#ebcb8b"
+Title      = "#81a1c1"
+Muted      = "#4c566a"
+
+# Syntax highlighting
+SyntaxCommand  = "#88c0d0"
+SyntaxFlag     = "#d08770"
+SyntaxString   = "#a3be8c"
+SyntaxVariable = "#ebcb8b"
+SyntaxOperator = "#d8dee9"
+SyntaxComment  = "#4c566a"

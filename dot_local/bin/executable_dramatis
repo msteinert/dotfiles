@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# dramatis — themed name rosters for agent identities.
+#
+#   dramatis                   random name from a random theme
+#   dramatis pokemon           random name from the pokemon theme
+#   dramatis -l                list available themes
+#   dramatis -a pokemon        print the whole theme
+#   dramatis -n 5 muppets      5 distinct names
+#   dramatis -u pokemon        unused: excludes existing tmux session names
+#   dramatis -w pokemon        unused: excludes git branches + worktree dirs
+#   dramatis -uw birds         combine exclusions
+#   dramatis -o moons          ordered: first unused name, not a random one
+#
+# -o is the one for a stable roster: it walks the list in file order, so you
+# get the same recurring cast (mimas, enceladus, tethys...) instead of a
+# different stranger every time. A name is a slot, not a description.
+#
+# Themes live in $XDG_DATA_HOME/dramatis (default ~/.local/share/dramatis) as
+# one-name-per-line .txt files. Drop a new file in to add a theme.
+#
+# All names are lowercase ASCII + hyphen: safe as tmux session names,
+# git branches, hostnames, and k8s labels.
+set -euo pipefail
+
+dir="${DRAMATIS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/dramatis}"
+count=1
+all=false
+unused=false
+worktrees=false
+ordered=false
+
+usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed -E 's/^#( |$)//'; exit 0; }
+
+while getopts ':lan:uwoh' opt; do
+  case $opt in
+    l) basename -s .txt "$dir"/*.txt; exit 0 ;;
+    a) all=true ;;
+    n) count=$OPTARG ;;
+    u) unused=true ;;
+    w) worktrees=true ;;
+    o) ordered=true ;;
+    h) usage ;;
+    *) echo "unknown flag: -$OPTARG" >&2; exit 2 ;;
+  esac
+done
+shift $((OPTIND - 1))
+
+[[ -d $dir ]] || { echo "no theme directory: $dir" >&2; exit 1; }
+
+if [[ $# -gt 0 ]]; then
+  file="$dir/$1.txt"
+  [[ -f $file ]] || { echo "no such theme: $1 (try -l)" >&2; exit 1; }
+else
+  # shellcheck disable=SC2012
+  file=$(ls "$dir"/*.txt | sort -R | head -1)
+fi
+
+pool=$(grep -v '^[[:space:]]*$' "$file")
+taken=""
+
+if $unused && command -v tmux >/dev/null && tmux list-sessions >/dev/null 2>&1; then
+  # Session names may be namespaced (repo/name); compare on the last segment.
+  taken+=$(tmux list-sessions -F '#{session_name}' | sed 's|.*/||')$'\n'
+fi
+
+if $worktrees && git rev-parse --git-dir >/dev/null 2>&1; then
+  # Branch names and existing worktree directory basenames are both "taken".
+  taken+=$(git branch --format='%(refname:short)' | sed 's|.*/||')$'\n'
+  taken+=$(git worktree list --porcelain |
+    awk '/^worktree /{sub(/^worktree /,""); n=split($0,p,"/"); print p[n]}')$'\n'
+fi
+
+# grep -vxF (not comm) so the file's own order survives for -o.
+if [[ -n ${taken//[$'\n\t ']/} ]]; then
+  pool=$(printf '%s\n' "$pool" |
+    grep -vxF -f <(printf '%s\n' "$taken" | grep -v '^[[:space:]]*$') || true)
+fi
+
+[[ -n $pool ]] || { echo "no names left in $(basename "$file" .txt)" >&2; exit 1; }
+
+if $all; then
+  printf '%s\n' "$pool"
+elif $ordered; then
+  printf '%s\n' "$pool" | head -n "$count"
+else
+  printf '%s\n' "$pool" | sort -R | head -n "$count"
+fi
